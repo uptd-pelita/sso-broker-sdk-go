@@ -156,7 +156,7 @@ func Run(t *testing.T, build Factory) {
 		e.get(c, "/private")
 		var session string
 		for _, sc := range cookies {
-			if strings.HasPrefix(sc, "sso_session=") {
+			if strings.HasPrefix(sc, "sso_session=") || strings.HasPrefix(sc, "__Host-sso_session=") {
 				session = sc
 			}
 		}

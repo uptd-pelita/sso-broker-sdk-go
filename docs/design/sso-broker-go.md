@@ -286,7 +286,7 @@ Target Go: 1.22 ke atas (pola route `GET /path` di `http.ServeMux`, `log/slog`).
 type Config struct {
     SSODomain           string        // SSO_DOMAIN, default https://sso.baliprov.go.id
     BrokerCode          string        // SSO_BROKER_CODE, wajib
-    JWTSecret           string        // SSO_JWT_SECRET, default SSO-JWT-SECRET-KEY (warning di production)
+    JWTSecret           string        // SSO_JWT_SECRET, default SSO-JWT-SECRET-KEY
     BaseURL             string        // SSO_BASE_URL atau APP_URL; sangat disarankan di belakang reverse proxy
     TrustProxy          bool          // SSO_TRUST_PROXY, pakai X-Forwarded-Proto/Host
     Routes              Routes        // default /sso/*
@@ -598,15 +598,34 @@ Tidak bisa diperbaiki dari SDK, perlu tindak lanjut pengelola server SSO:
   untuk semua broker, siapa pun bisa membuat JWT `/authBroker/` dengan `redirect` ke domainnya sendiri dan
   `sessionRequest` pilihannya, menerima token login korban, lalu memakainya di aplikasi asli. Pencegahannya ada
   di server: `redirect` dicocokkan dengan URL terdaftar per broker, atau secret dibuat berbeda per broker.
+  Audit 7 Des 2026 menambah bukti: `.env` dan `config/sso-broker.php` survei tidak mengisi `SSO_JWT_SECRET`, dan
+  server SSO menerima JWT yang ditandatangani dengan secret default itu. Jadi secret ini tidak melindungi apa pun, dan
+  yang perlu dipastikan ke pengelola SSO adalah pengecekan `redirect` per broker. Di sisi broker, `data` diambil
+  langsung dari server SSO lewat HTTPS, sehingga secret publik tidak membuka celah. Karena itu peringatan "default
+  JWT secret in production" dihapus dari SDK: peringatan itu selalu muncul tanpa ada yang bisa dilakukan pemakai.
 - **K2.** Remote logout tidak membawa tanda tangan (R3). Dampaknya sebatas logout paksa.
 - **K3.** Token tidak punya `exp` (R2), jadi masa berlaku `authData` sepenuhnya bergantung pada server.
 
 Diterima sebagai risiko rendah: `GET /sso/logout` bisa dipicu lewat tautan dari situs lain (hanya menyebabkan logout),
 sama seperti di SDK Laravel dan Node.
 
-### 11.2 Aturan untuk aplikasi pemakai
+### 11.2 Hasil audit keamanan (7 Des 2026)
 
-Wajib: `SSO_BROKER_CODE`, dan `APP_URL` di luar `localhost`. Disarankan di production: `SSO_JWT_SECRET` dan store bersama.
+Diperbaiki di kode, dengan test di `hostprefix_test.go`:
+
+| Temuan | Perbaikan |
+|---|---|
+| Aplikasi lain di subdomain `*.baliprov.go.id` bisa menulis cookie `sso_state` atau `sso_session` untuk domain induk. Karena `/sso/login` memakai ulang nilai `sso_state` yang sudah ada, penyerang bisa membuat korban masuk dengan akun penyerang (login CSRF), lalu data yang diisi korban tersimpan atas nama penyerang. | Saat `APP_URL` https, `SSO_COOKIE_DOMAIN` kosong, dan path cookie `/`, nama cookie diberi prefix `__Host-` (`__Host-sso_session`, `__Host-sso_state`). Browser menolak cookie berprefix ini bila ditulis dari subdomain lain. Bisa dimatikan dengan `Cookie.NoHostPrefix`. Bila `SSO_COOKIE_DOMAIN` diisi, semua subdomain memang dipercaya dan prefix tidak dipakai. |
+| Request yang sedang memperbarui waktu aktivitas session bisa menulis ulang record session tepat setelah logout (oleh user atau server SSO) menghapusnya, sehingga session hidup lagi. | Logout menulis penanda `revoked:{id}` (5 menit) sebelum menghapus session. Setelah menulis ulang session, SDK mengecek penanda itu dan menghapus lagi record yang terlanjur ditulis. |
+
+Dampak ke aplikasi yang sudah berjalan: setelah naik ke versi ini, aplikasi https mengganti nama cookie, jadi user
+yang sedang login perlu login ulang satu kali.
+
+Tidak diubah: K1 sampai K3 di atas, dan `GET /sso/logout` yang bisa dipicu dari situs lain.
+
+### 11.3 Aturan untuk aplikasi pemakai
+
+Wajib: `SSO_BROKER_CODE`, dan `APP_URL` di luar `localhost`. Disarankan di production: store bersama.
 Selain itu tidak ada aturan lain; pemakaian minimal adalah `New(ConfigFromEnv())`, `Mount(mux)`, dan `RequireAuth(handler)`.
 
 ## 12. Rencana build (irisan end-to-end)

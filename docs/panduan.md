@@ -35,6 +35,8 @@ Daftar isi:
 
 Protokolnya sama dengan SDK Laravel dan SDK Node.js, jadi server SSO tidak membedakan aplikasi Go dari aplikasi lain.
 Session disimpan di server (di store yang Anda pilih); browser hanya memegang cookie `sso_session` berisi id acak.
+Saat `APP_URL` memakai https, nama cookie menjadi `__Host-sso_session` dan `__Host-sso_state`, supaya aplikasi lain di
+subdomain `*.baliprov.go.id` tidak bisa menulis cookie login aplikasi Anda.
 
 ## 2. Instalasi
 
@@ -67,9 +69,11 @@ APP_URL=https://survei.baliprov.go.id   # URL publik aplikasi; boleh kosong hany
 **Yang sangat disarankan di production:**
 
 ```env
-SSO_JWT_SECRET=secret-dari-pengelola-sso
 APP_ENV=production
 ```
+
+`SSO_JWT_SECRET` tidak perlu diisi selama pengelola SSO tidak memberi secret khusus untuk aplikasi Anda. Nilai
+default-nya sama dengan yang dipakai server SSO dan SDK Laravel.
 
 Go tidak membaca file `.env` secara otomatis seperti Laravel. Muat sendiri, misalnya dengan
 `github.com/joho/godotenv` (`godotenv.Load()` di awal `main`), atau set variabelnya lewat environment
@@ -81,7 +85,7 @@ Daftar lengkap:
 |---|---|---|
 | `SSO_DOMAIN` | `https://sso.baliprov.go.id` | URL server SSO |
 | `SSO_BROKER_CODE` | (wajib) | Kode broker aplikasi |
-| `SSO_JWT_SECRET` | `SSO-JWT-SECRET-KEY` | Secret JWT. Default-nya publik, jangan dipakai di production |
+| `SSO_JWT_SECRET` | `SSO-JWT-SECRET-KEY` | Secret JWT. Isi hanya bila pengelola SSO memberi secret khusus untuk aplikasi Anda |
 | `APP_URL` atau `SSO_BASE_URL` | (wajib di luar localhost) | URL publik aplikasi, tanpa `/` di akhir |
 | `APP_ENV` atau `GO_ENV` | | Isi `production` untuk mengaktifkan pemeriksaan production |
 | `SSO_TRUST_PROXY` | `false` | Pakai header `X-Forwarded-Proto/Host` bila `APP_URL` kosong |
@@ -92,8 +96,8 @@ Daftar lengkap:
 | `SSO_LOGOUT_LINK` | `{APP_URL}/sso/remote-logout` | URL yang dipanggil server SSO untuk logout terpusat |
 | `SSO_CALLBACK_ROUTE` | `/sso/callback` | Path callback. Isi `/auth-data` untuk memakai path SDK Laravel |
 | `SSO_HTTP_TIMEOUT` | `30` | Detik menunggu server SSO |
-| `SSO_COOKIE_NAME` | `sso_session` | Nama cookie session |
-| `SSO_COOKIE_DOMAIN` | | Domain cookie, untuk berbagi session antar subdomain |
+| `SSO_COOKIE_NAME` | `sso_session` | Nama cookie session. Di https diberi prefix `__Host-` |
+| `SSO_COOKIE_DOMAIN` | | Domain cookie, untuk berbagi session antar subdomain. Bila diisi, prefix `__Host-` tidak dipakai dan semua subdomain bisa menulis cookie ini |
 | `SSO_SESSION_IDLE_TIMEOUT` | `7200` | Detik tanpa aktivitas sebelum session berakhir |
 | `SSO_SESSION_MAX_AGE` | `43200` | Umur maksimal session dalam detik |
 | `SSO_TOKEN_MODE` | `false` | Aktifkan mode token (bagian 9) |
@@ -802,7 +806,6 @@ func TestDashboard(t *testing.T) {
 ## 14. Checklist production
 
 - [ ] `APP_URL` berisi URL publik aplikasi dengan `https://`.
-- [ ] `SSO_JWT_SECRET` berisi secret dari pengelola SSO, bukan nilai default.
 - [ ] `APP_ENV=production`, supaya SDK menolak konfigurasi berbahaya saat start.
 - [ ] `cfg.Store` memakai Redis atau database, bukan memory, terutama bila aplikasi lebih dari satu instance.
 - [ ] Bila memakai `sqlstore`, `Prune` dijalankan berkala.
@@ -846,7 +849,7 @@ dan logout terpusat langsung berfungsi karena `logoutLink` default-nya route yan
 **Halaman error 500 "Login SSO belum dapat diproses" di server, tetapi jalan di laptop.** `APP_URL` kosong dan aplikasi
 dibuka lewat domain, bukan `localhost`. Isi `APP_URL`. Detailnya tercatat di log aplikasi.
 
-**"Invalid browser session!" setelah login.** Cookie `sso_state` tidak kembali ke callback. Penyebab umum: aplikasi dibuka
+**"Invalid browser session!" setelah login.** Cookie `sso_state` (di https: `__Host-sso_state`) tidak kembali ke callback. Penyebab umum: aplikasi dibuka
 di host yang berbeda dari `APP_URL` (`localhost` dan `127.0.0.1` dianggap berbeda), `SameSite` diubah ke `Strict`,
 atau cookie `Secure` dipakai di `http`.
 

@@ -136,7 +136,7 @@ func TestSessionCookieAttributes(t *testing.T) {
 	e.get(c, "/dashboard")
 	var session string
 	for _, sc := range setCookies {
-		if strings.HasPrefix(sc, "sso_session=") {
+		if strings.HasPrefix(sc, "__Host-sso_session=") {
 			session = sc
 		}
 	}

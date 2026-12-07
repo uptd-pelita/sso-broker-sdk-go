@@ -20,7 +20,6 @@ go get github.com/uptd-pelita/sso-broker-sdk-go
 ```env
 SSO_BROKER_CODE=SURVEI
 APP_URL=https://survei.baliprov.go.id
-SSO_JWT_SECRET=secret-dari-pengelola-sso
 ```
 
 ```go

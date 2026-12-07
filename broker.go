@@ -32,6 +32,11 @@ import (
 const (
 	sessionPrefix = "session:"
 	refPrefix     = "ref:"
+	// revokedPrefix marks a session that was ended, for a short while, so that
+	// a request that read the session just before the logout cannot write it
+	// back afterwards (see saveExisting).
+	revokedPrefix = "revoked:"
+	revokedTTL    = 5 * time.Minute
 )
 
 // RouteName names one of the broker routes.
@@ -87,9 +92,6 @@ func New(cfg Config) (*Broker, error) {
 		if c.Production {
 			b.log.Warn("[sso-broker] Using the in-memory session store in production. Centralized logout only reaches this process; configure a shared Store.")
 		}
-	}
-	if c.Production && c.JWTSecret == DefaultJWTSecret {
-		b.log.Warn("[sso-broker] Using the default JWT secret in production. It is public: set SSO_JWT_SECRET to the secret issued by the SSO server.")
 	}
 	if c.Production && strings.HasPrefix(c.SSODomain, "http://") {
 		b.log.Warn("[sso-broker] SSO_DOMAIN is not https in production. Login tokens travel unencrypted.")
@@ -934,7 +936,8 @@ func (b *Broker) UpdateSession(ctx context.Context, id string, patch SessionPatc
 	}
 	now := b.cfg.Now()
 	rec.LastActivityAt = now.UnixMilli()
-	if err := b.saveRecord(ctx, id, rec, now); err != nil {
+	alive, err := b.saveExisting(ctx, id, rec, now)
+	if err != nil || !alive {
 		return nil, err
 	}
 	return rec.toSession(id), nil
@@ -961,6 +964,23 @@ func (b *Broker) saveRecord(ctx context.Context, id string, rec *record, now tim
 		return err
 	}
 	return b.cfg.Store.Set(ctx, sessionPrefix+id, raw, b.ttl(rec, now))
+}
+
+// saveExisting writes back a session that this request read earlier. When the
+// session was ended in between (a logout on another request), the write would
+// bring it back to life: the write is undone and alive is false.
+func (b *Broker) saveExisting(ctx context.Context, id string, rec *record, now time.Time) (alive bool, err error) {
+	if err := b.saveRecord(ctx, id, rec, now); err != nil {
+		return false, err
+	}
+	revoked, err := b.cfg.Store.Get(ctx, revokedPrefix+id)
+	if err != nil {
+		return false, err
+	}
+	if revoked != nil {
+		return false, b.cfg.Store.Delete(ctx, sessionPrefix+id)
+	}
+	return true, nil
 }
 
 // createSession stores a new session and returns the secret cookie value.
@@ -1021,8 +1041,11 @@ func (b *Broker) loadSession(ctx context.Context, id string, touch bool) (*recor
 	}
 	if touch && now.Sub(time.UnixMilli(rec.LastActivityAt)) > s.TouchInterval {
 		rec.LastActivityAt = now.UnixMilli()
-		if err := b.saveRecord(ctx, id, rec, now); err != nil {
+		alive, err := b.saveExisting(ctx, id, rec, now)
+		if err != nil {
 			b.log.Warn("[sso-broker] could not refresh session activity", "error", err)
+		} else if !alive {
+			return nil, nil
 		}
 	}
 	return rec, nil
@@ -1035,6 +1058,11 @@ func (b *Broker) removeSession(ctx context.Context, id string, known *record) (*
 		if rec, err = b.readRecord(ctx, id); err != nil {
 			return nil, err
 		}
+	}
+	// The mark goes first: a concurrent saveExisting that writes after the
+	// Delete below is then sure to see it.
+	if err := b.cfg.Store.Set(ctx, revokedPrefix+id, []byte("1"), revokedTTL); err != nil {
+		return nil, err
 	}
 	if err := b.cfg.Store.Delete(ctx, sessionPrefix+id); err != nil {
 		return nil, err

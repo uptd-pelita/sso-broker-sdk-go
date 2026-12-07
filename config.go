@@ -15,8 +15,8 @@ import (
 const (
 	// DefaultSSODomain is the production SSO server.
 	DefaultSSODomain = "https://sso.baliprov.go.id"
-	// DefaultJWTSecret is the public default secret of the Laravel and Node.js
-	// SDKs. Never use it in production.
+	// DefaultJWTSecret is the default secret of the Laravel and Node.js SDKs,
+	// and the one the SSO server uses unless it issued another to the app.
 	DefaultJWTSecret = "SSO-JWT-SECRET-KEY"
 )
 
@@ -68,6 +68,30 @@ type CookieConfig struct {
 	SameSite http.SameSite
 	// MaxAge of the session cookie. Zero means a browser-session cookie.
 	MaxAge time.Duration
+	// NoHostPrefix keeps the cookie names as they are. By default, when the
+	// app runs on https with no Domain and Path "/", the names get the
+	// "__Host-" prefix (sso_session becomes __Host-sso_session). Browsers do
+	// not let another subdomain (another app on *.baliprov.go.id) write such a
+	// cookie, so it cannot plant its own session or login state in this app.
+	NoHostPrefix bool
+}
+
+const hostPrefix = "__Host-"
+
+// useHostPrefix reports whether the cookies qualify for the "__Host-" prefix:
+// always Secure, no Domain, Path "/".
+func (c CookieConfig) useHostPrefix(baseURL string) bool {
+	if c.NoHostPrefix || c.Domain != "" || c.Path != "/" || c.Secure == SecureNever {
+		return false
+	}
+	return c.Secure == SecureAlways || strings.HasPrefix(baseURL, "https://")
+}
+
+func withHostPrefix(name string) string {
+	if strings.HasPrefix(name, hostPrefix) || strings.HasPrefix(name, "__Secure-") {
+		return name
+	}
+	return hostPrefix + name
 }
 
 // SessionConfig configures server-side session lifetimes.
@@ -293,6 +317,10 @@ func (c Config) withDefaults() (Config, error) {
 	c.Cookie.Path = firstNonEmpty(c.Cookie.Path, "/")
 	if c.Cookie.SameSite == 0 || c.Cookie.SameSite == http.SameSiteDefaultMode {
 		c.Cookie.SameSite = http.SameSiteLaxMode
+	}
+	if c.Cookie.useHostPrefix(c.BaseURL) {
+		c.Cookie.Name = withHostPrefix(c.Cookie.Name)
+		c.Cookie.StateName = withHostPrefix(c.Cookie.StateName)
 	}
 
 	s := &c.Session

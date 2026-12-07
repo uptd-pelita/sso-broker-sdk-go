@@ -466,7 +466,7 @@ func TestGenericAdapter(t *testing.T) {
 	if ok, _ := guard(c); ok || c.written.Status != 302 || !strings.HasPrefix(c.written.Header.Get("Location"), ssobroker.DefaultSSODomain+"/authBroker/") {
 		t.Fatalf("guard (browser) = %v %+v", ok, c.written)
 	}
-	if ck := c.written.Cookies; len(ck) != 1 || ck[0].Name != "sso_state" || !ck[0].Secure || !ck[0].HttpOnly || ck[0].SameSite != http.SameSiteLaxMode {
+	if ck := c.written.Cookies; len(ck) != 1 || ck[0].Name != "__Host-sso_state" || !ck[0].Secure || !ck[0].HttpOnly || ck[0].SameSite != http.SameSiteLaxMode {
 		t.Fatalf("state cookie = %+v", ck)
 	}
 
